@@ -1,0 +1,94 @@
+#!/bin/bash
+
+############################################################################################################
+#                                                                                                          #
+#  Bing wallpaper-of-the-day downloader by TDGalea.                                                        #
+#  Saves images to $dir (defined below) and applies them automatically.                                    #
+#  Set up a cron job to run this script with the "update" argument to get automatic wallpapers every day.  #
+#                                                                                                          #
+############################################################################################################
+
+# Where to save the pictures to.
+# Only one is kept - BEWARE the script auto-deletes all *.jpg files here prior to downloading a new one.
+dir="$HOME/Pictures/BingWallpaper"
+[[ ! -d "$dir" ]] && mkdir "$dir"
+[[ ! -d "$dir/keep" ]] && mkdir "$dir/keep"
+
+# Obtain and extract info about today's wallpaper.
+json="$(curl -s 'https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=en-GB')"
+[[ "$json" == "" ]] && printf "Failed to retrieve Bing Wallpaper JSON.\n" && exit 1
+url="https://bing.com/$(jq -r '.images[0].url' <<< "$json")"
+hash="$(jq -r '.images[0].hsh' <<< "$json")"
+title="$(jq -r '.images[0].title' <<< "$json")"
+
+function printHelp {
+# Show usage information. Take no action.
+cat << EOF
+Unrecognised argument: $1
+Usage:
+	$0 {update/keep}
+
+Called without argument, this script will simply output the information about the current Bing wallpaper.
+"update" will download today's wallpaper if it hasn't already been, and apply it if so.
+"keep" will copy the current wallpaper to the "keep" folder within '$dir'.
+EOF
+}
+
+function printInfo {
+# Print information about the current wallpaper. Take no action.
+cat << EOF
+URL:    $url
+Hash:   $hash
+Title:  $title
+
+To download and apply this wallpaper, use '$0 update'.
+If you want to keep the wallpaper (prevent it being deleted), use '$0 keep'.
+EOF
+return 0
+}
+
+function update {
+	# Check if there's a JPG with the same hash as filename.
+	if [[ -f "$dir/$hash"".jpg" ]]; then
+		# There is - we don't need to download it again.
+		printf "Today's image has already been downloaded.\n"
+		return 0
+	else
+		# There isn't - let's download it.
+		rm "$dir/"*.jpg >/dev/null 2>&1 && printf "Old wallpaper(s) removed.\n"
+		if curl -s -o "$dir/$hash"".jpg" "$url"; then
+			printf "Today's wallpaper has been downloaded"
+		else
+			printf "Failed to download today's wallpaper.\n"
+			return 1
+		fi
+		if osascript -e 'tell application "Finder" to set desktop picture to POSIX file "'"$dir/$hash"".jpg"'"'; then
+			printf " and applied.\n"
+			return 0
+		else
+			printf ", but applying it failed.\n"
+			return 1
+		fi
+	fi
+}
+
+function keep {
+	# Make sure today's wallpaper exists.
+	if [[ ! -f "$dir/$hash"".jpg" ]]; then
+		printf "Today's wallpaper hasn't been downloaded yet. Downloading it first...\n"
+		update
+	fi
+	# Simply copy the picture to the "keep" subdirectory, using the title as the filename rather than the hash.
+	cp "$dir/$hash"".jpg" "$dir/keep/$title"".jpg" && printf "Image saved to '$dir/keep/$title'.jpg\n" || printf "Failed to copy image.\n"
+	return $?
+}
+
+case "$1" in
+	"")		printInfo; exit $?;;
+	"update")	update; exit $?;;
+	"keep")		keep; exit $?;;
+	*)		printHelp; exit $?;;
+esac
+
+printf "How did we get here?"
+exit 255
